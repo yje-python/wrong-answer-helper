@@ -101,7 +101,7 @@ def notion_request(method, endpoint, payload=None):
 # 3. 데이터베이스 ID로 데이터 소스 ID 조회
 # ==========================================
 
-@st.cache_resource
+# @st.cache_resource
 def get_data_source_id():
 
     database = notion_request(
@@ -130,7 +130,7 @@ def get_data_source_id():
 # 4. 데이터베이스 속성 확인
 # ==========================================
 
-@st.cache_resource
+# @st.cache_resource
 def get_database_schema():
 
     data_source_id = get_data_source_id()
@@ -146,6 +146,15 @@ def get_database_schema():
 def validate_schema():
 
     schema = get_database_schema()
+
+    print("===== NOTION SCHEMA =====")
+    print(list(schema.keys()))
+
+    if RESULT_PROPERTY not in schema:
+        raise Exception(
+            f"'{RESULT_PROPERTY}' 속성을 찾을 수 없습니다. "
+            f"현재 조회된 속성: {list(schema.keys())}"
+        )
 
     # 회차 속성 확인
     if ROUND_PROPERTY not in schema:
@@ -703,4 +712,5 @@ if submitted:
         )
 
     except Exception as e:
-        st.error(str(e))
+        st.error(f"오류 유형: {type(e).__name__}")
+        st.error(f"오류 내용: {str(e)}")
