@@ -533,7 +533,7 @@ st.caption(
 
 st.divider()
 
-with st.form("wrong_answer_form"):
+with st.form("wrong_answer_form", clear_on_submit=True):
 
     # 회차 입력
     round_name = st.text_input(
