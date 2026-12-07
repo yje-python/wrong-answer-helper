@@ -17,15 +17,13 @@ load_dotenv(override=True)
 
 load_dotenv(override=True)
 
-NOTION_TOKEN = st.secrets.get(
-    "NOTION_TOKEN",
-    os.getenv("NOTION_TOKEN", "")
-).strip()
+try:
+    NOTION_TOKEN = st.secrets["NOTION_TOKEN"]
+    DATABASE_ID = st.secrets["NOTION_DATABASE_ID"]
 
-DATABASE_ID = st.secrets.get(
-    "NOTION_DATABASE_ID",
-    os.getenv("NOTION_DATABASE_ID", "")
-).strip()
+except (FileNotFoundError, KeyError):
+    NOTION_TOKEN = os.getenv("NOTION_TOKEN", "")
+    DATABASE_ID = os.getenv("NOTION_DATABASE_ID", "")
 
 NOTION_VERSION = "2026-03-11"
 BASE_URL = "https://api.notion.com/v1"
@@ -512,12 +510,22 @@ def save_to_notion(round_name, subject_answers):
 # ==========================================
 
 st.set_page_config(
-    page_title="오답노트 자동화",
+    page_title="노션 오답노트 템플릿 생성기",
     page_icon="📝",
     layout="centered"
 )
 
-st.title("오답노트")
+st.markdown(
+    """
+    <div style="display: flex; align-items: center; gap: 12px;">
+        <img src="https://upload.wikimedia.org/wikipedia/commons/4/45/Notion_app_logo.png"
+             width="40"
+             height="40">
+        <h1 style="margin: 0;">노션 오답노트 템플릿 생성기</h1>
+    </div>
+    """,
+    unsafe_allow_html=True
+)
 st.caption(
     "회차와 과목별 오답 번호를 입력하면 "
     "Notion에 자동으로 저장됩니다."
@@ -555,7 +563,27 @@ with st.form("wrong_answer_form"):
         inputs.append(value)
 
     st.divider()
+    st.markdown(
+        """
+        <style>
+        div.stFormSubmitButton > button {
+            background-color: #000000;
+            color: #FFFFFF;
+            font-size: 18px;
+            font-weight: 700;
+            border: 1px solid #000000;
+            border-radius: 8px;
+        }
 
+        div.stFormSubmitButton > button:hover {
+            background-color: #333333;
+            color: #FFFFFF;
+            border-color: #333333;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True
+    )
     submitted = st.form_submit_button(
         "Notion에 저장",
         type="primary",
