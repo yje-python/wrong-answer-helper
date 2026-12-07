@@ -1,0 +1,203 @@
+
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <style>
+        body {
+            margin: 0;
+            font-family: sans-serif;
+        }
+
+        input {
+            width: 100%;
+            box-sizing: border-box;
+            padding: 10px 12px;
+            font-size: 16px;
+            border: 1px solid #ccc;
+            border-radius: 6px;
+            outline: none;
+        }
+
+        input:focus {
+            border: 1px solid #333;
+        }
+    </style>
+</head>
+<body>
+
+<input
+    id="answer"
+    type="text"
+    placeholder="오답 번호를 입력하세요."
+    autocomplete="off"
+>
+
+<script>
+    const input = document.getElementById("answer");
+
+    let minimum = 1;
+    let maximum = 20;
+    let lastSentValue = "";
+
+    // 경고음
+    function playWarningSound() {
+        try {
+            const audioContext = new (
+                window.AudioContext ||
+                window.webkitAudioContext
+            )();
+
+            const oscillator = audioContext.createOscillator();
+            const gain = audioContext.createGain();
+
+            oscillator.type = "sine";
+            oscillator.frequency.value = 700;
+
+            gain.gain.value = 0.15;
+
+            oscillator.connect(gain);
+            gain.connect(audioContext.destination);
+
+            oscillator.start();
+            oscillator.stop(audioContext.currentTime + 0.12);
+
+            oscillator.onended = () => audioContext.close();
+
+        } catch (error) {
+            console.log("알림음 재생 실패:", error);
+        }
+    }
+
+    // 현재 입력값이 허용 가능한 형태인지 검사
+    function isValidInput(value) {
+        if (value === "") return true;
+
+        if (!/^[0-9,\s，]*$/.test(value)) {
+            return false;
+        }
+
+        const tokens = value.split(/[,，\s]+/);
+
+        for (let i = 0; i < tokens.length; i++) {
+            const token = tokens[i];
+
+            if (!token) continue;
+
+            const number = Number(token);
+
+            // 이미 완성된 번호는 범위 검사
+            if (number >= minimum && number <= maximum) {
+                continue;
+            }
+
+            // 마지막 입력 중인 숫자는 유효한 번호의 접두사인지 검사
+            if (i === tokens.length - 1) {
+                const possible = [];
+
+                for (let n = minimum; n <= maximum; n++) {
+                    possible.push(String(n));
+                }
+
+                if (possible.some(n => n.startsWith(token))) {
+                    continue;
+                }
+            }
+
+            return false;
+        }
+
+        return true;
+    }
+
+    // Streamlit으로 입력값 전달
+    function sendValue() {
+        const value = input.value;
+
+        if (value === lastSentValue) return;
+
+        lastSentValue = value;
+
+        window.parent.postMessage({
+            isStreamlitMessage: true,
+            type: "streamlit:setComponentValue",
+            value: value
+        }, "*");
+    }
+
+    // 키보드 입력 검사
+    input.addEventListener("beforeinput", function(event) {
+        if (event.inputType.startsWith("delete")) {
+            return;
+        }
+
+        if (!event.data) return;
+
+        const start = input.selectionStart;
+        const end = input.selectionEnd;
+
+        const candidate =
+            input.value.slice(0, start) +
+            event.data +
+            input.value.slice(end);
+
+        if (!isValidInput(candidate)) {
+            event.preventDefault();
+            playWarningSound();
+        }
+    });
+
+    // 붙여넣기 검사
+    input.addEventListener("paste", function(event) {
+        const pasted = event.clipboardData.getData("text");
+
+        const start = input.selectionStart;
+        const end = input.selectionEnd;
+
+        const candidate =
+            input.value.slice(0, start) +
+            pasted +
+            input.value.slice(end);
+
+        if (!isValidInput(candidate)) {
+            event.preventDefault();
+            playWarningSound();
+        }
+    });
+
+    // 정상 입력값 변경 시 Streamlit에 전달
+    input.addEventListener("input", sendValue);
+
+    // Streamlit과 통신
+    window.addEventListener("message", function(event) {
+        if (event.data.type === "streamlit:render") {
+            const args = event.data.args;
+
+            minimum = args.minimum;
+            maximum = args.maximum;
+
+            const value = args.value || "";
+
+            if (input.value !== value) {
+                input.value = value;
+                lastSentValue = value;
+            }
+
+            window.parent.postMessage({
+                isStreamlitMessage: true,
+                type: "streamlit:setFrameHeight",
+                height: 55
+            }, "*");
+        }
+    });
+
+    // 컴포넌트 준비 완료
+    window.parent.postMessage({
+        isStreamlitMessage: true,
+        type: "streamlit:componentReady",
+        apiVersion: 1
+    }, "*");
+</script>
+
+</body>
+</html>

@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 import requests
 import streamlit as st
 from dotenv import load_dotenv
-
+import streamlit.components.v1 as components
 
 # ==========================================
 # 1. 기본 설정
@@ -15,7 +15,6 @@ from dotenv import load_dotenv
 
 load_dotenv(override=True)
 
-load_dotenv(override=True)
 
 try:
     NOTION_TOKEN = st.secrets["NOTION_TOKEN"]
@@ -31,6 +30,7 @@ BASE_URL = "https://api.notion.com/v1"
 ROUND_PROPERTY = "회차"
 SCORE_PROPERTY = "점수"
 DATE_PROPERTY = "응시일"
+RESULT_PROPERTY = "합/불합"
 
 SUBJECTS = [
     {
@@ -49,6 +49,15 @@ SUBJECTS = [
         "max": 60
     }
 ]
+
+# 커스텀 오답 입력 컴포넌트
+range_input_component = components.declare_component(
+    "range_input",
+    path=os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        "range_input"
+    )
+)
 
 HEADERS = {
     "Authorization": f"Bearer {NOTION_TOKEN}",
@@ -202,7 +211,21 @@ def validate_schema():
             raise Exception(
                 f"'{name}' 속성은 다중 선택이어야 합니다."
             )
-
+    # 합격 여부 선택 옵션 확인
+    if RESULT_PROPERTY not in schema:
+        raise Exception(f"Notion DB에 '{RESULT_PROPERTY}' 속성이 없습니다.")
+    
+    if schema[RESULT_PROPERTY]["type"] != "select":
+        raise Exception(f"'{RESULT_PROPERTY}' 속성은 Select 유형이어야 합니다.")
+    
+    options = schema[RESULT_PROPERTY]["select"]["options"]
+    option_names = {option["name"] for option in options}
+    
+    for option_name in ["합격", "불합격"]:
+        if option_name not in option_names:
+            raise Exception(
+                f"'{RESULT_PROPERTY}' 속성에 '{option_name}' 선택지가 없습니다."
+            )
     return schema
 
 
@@ -257,6 +280,16 @@ def calculate_all_scores(subject_answers):
 
     return scores
 
+
+def calculate_result(scores):
+    average_score = sum(scores) / len(scores)
+
+    passed = (
+        all(score >= 40 for score in scores)
+        and average_score >= 60
+    )
+
+    return "합격" if passed else "불합격"
 
 # ==========================================
 # 7. Notion 페이지 본문 생성
@@ -362,18 +395,19 @@ def append_blocks(page_id, blocks):
 # 9. 데이터베이스 페이지 생성
 # ==========================================
 
+
 def save_to_notion(round_name, subject_answers):
 
     schema = validate_schema()
 
     data_source_id = get_data_source_id()
 
+    # 과목별 점수 및 합격 여부 계산
     scores = calculate_all_scores(subject_answers)
+    score_text = "/".join(str(score) for score in scores)
 
-    # 점수 문자열
-    score_text = "/".join(
-        str(score) for score in scores
-    )
+    average_score = sum(scores) / len(scores)
+    result_status = calculate_result(scores)
 
     # 현재 한국 시간
     now = datetime.now(
@@ -477,6 +511,13 @@ def save_to_notion(round_name, subject_answers):
             ]
         }
 
+    # 합격 여부 저장
+    properties[RESULT_PROPERTY] = {
+        "select": {
+            "name": result_status
+        }
+    }
+
     # 데이터베이스에 페이지 생성
     page = notion_request(
         "POST",
@@ -501,13 +542,26 @@ def save_to_notion(round_name, subject_answers):
         "url": page["url"],
         "scores": scores,
         "score_text": score_text,
+        "average_score": average_score,
+        "result_status": result_status,
         "page_id": page_id
     }
+
 
 
 # ==========================================
 # 10. Streamlit 대시보드
 # ==========================================
+if "reset_inputs" not in st.session_state:
+    st.session_state.reset_inputs = False
+
+if st.session_state.reset_inputs:
+    st.session_state["회차"] = ""
+
+    for subject in SUBJECTS:
+        st.session_state[subject["name"]] = ""
+
+    st.session_state.reset_inputs = False
 
 st.set_page_config(
     page_title="노션 오답노트 템플릿 생성기",
@@ -526,6 +580,36 @@ st.markdown(
     """,
     unsafe_allow_html=True
 )
+
+# 저장 버튼 디자인
+st.markdown(
+    """
+    <style>
+    div.stButton > button {
+        background-color: #000000;
+        color: #FFFFFF;
+        font-size: 18px;
+        font-weight: 700;
+        border: 1px solid #000000;
+        border-radius: 8px;
+    }
+
+    div.stButton > button:hover {
+        background-color: #333333;
+        color: #FFFFFF;
+        border-color: #333333;
+    }
+
+    div.stButton > button:disabled {
+        background-color: #777777;
+        color: #FFFFFF;
+        border-color: #777777;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True
+)
+
 st.caption(
     "회차와 과목별 오답 번호를 입력하면 "
     "Notion에 자동으로 저장됩니다."
@@ -533,62 +617,60 @@ st.caption(
 
 st.divider()
 
-with st.form("wrong_answer_form"):
+round_name = st.text_input(
+    "회차",
+    placeholder="예: 2017_1회"
+)
 
-    # 회차 입력
-    round_name = st.text_input(
-        "회차",
-        placeholder="예: 2017_1회"
+inputs = []
+subject_answers = []
+input_errors = []
+
+for subject in SUBJECTS:
+
+    st.subheader(subject["name"])
+
+    value = range_input_component(
+        minimum=subject["min"],
+        maximum=subject["max"],
+        value="",
+        key=subject["name"],
+        default=""
     )
 
-    st.divider()
+    if value is None:
+        value = ""
 
-    # 과목별 오답 입력
-    inputs = []
-
-    for subject in SUBJECTS:
-
-        st.subheader(subject["name"])
-
-        value = st.text_input(
-            "오답 번호",
-            placeholder=(
-                f"예: {subject['min']}, "
-                f"{subject['min'] + 2}, "
-                f"{subject['min'] + 5}"
-            ),
-            key=subject["name"]
+    try:
+        answers = parse_answers(
+            value,
+            subject["min"],
+            subject["max"]
         )
 
-        inputs.append(value)
+        subject_answers.append(answers)
+        input_errors.append(None)
 
-    st.divider()
-    st.markdown(
-        """
-        <style>
-        div.stFormSubmitButton > button {
-            background-color: #000000;
-            color: #FFFFFF;
-            font-size: 18px;
-            font-weight: 700;
-            border: 1px solid #000000;
-            border-radius: 8px;
-        }
+    except ValueError as e:
 
-        div.stFormSubmitButton > button:hover {
-            background-color: #333333;
-            color: #FFFFFF;
-            border-color: #333333;
-        }
-        </style>
-        """,
-        unsafe_allow_html=True
-    )
-    submitted = st.form_submit_button(
-        "Notion에 저장",
-        type="primary",
-        use_container_width=True
-    )
+        subject_answers.append([])
+        input_errors.append(str(e))
+
+        st.error(str(e))
+
+can_save = (
+    bool(round_name.strip())
+    and all(error is None for error in input_errors)
+    and bool(NOTION_TOKEN)
+    and bool(DATABASE_ID)
+)
+
+submitted = st.button(
+    "Notion에 저장",
+    type="primary",
+    use_container_width=True,
+    disabled=not can_save
+)
 
 
 # ==========================================
@@ -596,67 +678,23 @@ with st.form("wrong_answer_form"):
 # ==========================================
 
 if submitted:
-
     try:
-
-        if not NOTION_TOKEN or not DATABASE_ID:
-            raise ValueError(
-                ".env 파일의 API 키와 데이터베이스 ID를 확인해 주세요."
-            )
-
-        # 회차 입력값 처리
-        round_name = round_name.strip()
-
-        if not round_name:
-            raise ValueError("회차를 입력해 주세요.")
-
-        # 오답 번호 검증
-        subject_answers = []
-
-        for subject, value in zip(SUBJECTS, inputs):
-
-            answers = parse_answers(
-                value,
-                subject["min"],
-                subject["max"]
-            )
-
-            subject_answers.append(answers)
-
-        # 점수 미리 계산
         scores = calculate_all_scores(subject_answers)
 
-        st.write("### 저장할 점수")
-
-        st.write(
-            f"**{'/'.join(map(str, scores))}**"
+        result = save_to_notion(
+            round_name,
+            subject_answers
         )
 
-        # Notion 전송
-        with st.spinner(
-            "Notion에 오답노트를 생성하고 있습니다..."
-        ):
+        st.success("Notion에 오답노트를 저장했습니다.")
 
-            result = save_to_notion(
-                round_name,
-                subject_answers
-            )
+        st.write(f"회차: {round_name}")
+        st.write(f"1과목: {result['scores'][0]}점")
+        st.write(f"2과목: {result['scores'][1]}점")
+        st.write(f"3과목: {result['scores'][2]}점")
+        st.write(f"평균: {result['average_score']:.1f}점")
 
-        st.success(
-            "오답노트가 정상적으로 생성되었습니다."
-        )
-
-        st.write("### 저장 결과")
-
-        for subject, score in zip(SUBJECTS, scores):
-
-            st.write(
-                f"{subject['name']}: {score}점"
-            )
-
-        st.write(
-            f"**점수: {result['score_text']}**"
-        )
+        st.write(f"합격 여부: {result['result_status']}")
 
         st.link_button(
             "Notion 오답노트 열기",
@@ -665,5 +703,4 @@ if submitted:
         )
 
     except Exception as e:
-
         st.error(str(e))
