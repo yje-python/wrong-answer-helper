@@ -564,11 +564,17 @@ def save_to_notion(round_name, subject_answers):
 if "reset_inputs" not in st.session_state:
     st.session_state.reset_inputs = False
 
+if "input_version" not in st.session_state:
+    st.session_state.input_version = 0
+
+if "last_result" not in st.session_state:
+    st.session_state.last_result = None
+
 if st.session_state.reset_inputs:
     st.session_state["회차"] = ""
 
-    for subject in SUBJECTS:
-        st.session_state[subject["name"]] = ""
+    # 커스텀 입력 컴포넌트 초기화
+    st.session_state.input_version += 1
 
     st.session_state.reset_inputs = False
 
@@ -628,7 +634,8 @@ st.divider()
 
 round_name = st.text_input(
     "회차",
-    placeholder="예: 2017_1회"
+    placeholder="회차를 입력하세요",
+    key="회차"
 )
 
 inputs = []
@@ -643,7 +650,7 @@ for subject in SUBJECTS:
         minimum=subject["min"],
         maximum=subject["max"],
         value="",
-        key=subject["name"],
+        key=f"{subject['name']}_{st.session_state.input_version}",
         default=""
     )
 
@@ -688,29 +695,48 @@ submitted = st.button(
 
 if submitted:
     try:
-        scores = calculate_all_scores(subject_answers)
-
         result = save_to_notion(
             round_name,
             subject_answers
         )
 
-        st.success("Notion에 오답노트를 저장했습니다.")
+        # 저장 결과 유지
+        st.session_state.last_result = {
+            "round_name": round_name,
+            "scores": result["scores"],
+            "average_score": result["average_score"],
+            "result_status": result["result_status"],
+            "url": result["url"]
+        }
 
-        st.write(f"회차: {round_name}")
-        st.write(f"1과목: {result['scores'][0]}점")
-        st.write(f"2과목: {result['scores'][1]}점")
-        st.write(f"3과목: {result['scores'][2]}점")
-        st.write(f"평균: {result['average_score']:.1f}점")
+        # 입력값 초기화 예약
+        st.session_state.reset_inputs = True
 
-        st.write(f"합격 여부: {result['result_status']}")
-
-        st.link_button(
-            "Notion 오답노트 열기",
-            result["url"],
-            use_container_width=True
-        )
+        st.rerun()
 
     except Exception as e:
         st.error(f"오류 유형: {type(e).__name__}")
         st.error(f"오류 내용: {str(e)}")
+
+
+# 저장 결과 표시
+if st.session_state.last_result is not None:
+
+    last = st.session_state.last_result
+
+    st.success("Notion에 오답노트를 저장했습니다.")
+
+    st.write(f"회차: {last['round_name']}")
+    st.write(f"1과목: {last['scores'][0]}점")
+    st.write(f"2과목: {last['scores'][1]}점")
+    st.write(f"3과목: {last['scores'][2]}점")
+    st.write(f"평균: {last['average_score']:.1f}점")
+    st.write(f"합격 여부: {last['result_status']}")
+
+    st.link_button(
+        "Notion 오답노트 열기",
+        last["url"],
+        use_container_width=True
+    )
+
+
